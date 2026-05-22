@@ -3,75 +3,89 @@ from utils.dependencies import os, mp, datetime
 
 yr = datetime.now().year
 
-rmu_query = f"""
-    SELECT
-        max(par_dt) as par_dt_rmu 
-    FROM energy_efficiency.rmu3;
-"""
-
-archive_metadata_query = f"""
-    SELECT
-        DISTINCT(b.par_dt)
-    FROM aums.archive_metadata b 
-    WHERE b.par_dt>='{yr}0101'
-"""
-
-xdb_nisa_dslam_query = f"""
-    SELECT 
-        DISTINCT(b.par_Dt) AS par_dt2 
-    FROM energy_efficiency.extremedb_nisa_dslam_port_statistics b 
-    WHERE b.par_dt>='{yr}0101'
-"""
-
 nisa_dslam_full_query = f"""
-    SELECT
-        *
-    FROM  energy_efficiency.extremedb_nisa_dslam_port_statistics
-    WHERE
-        par_dt = 'XXXXXXX'
---        AND MOD(HASH(paketo_a, paketo_b, paketo_c, paketo_d, paketo_e, paketo_f, paketo_k, paketo_l), {min(25, mp.cpu_count())}) = 
-"""
-
-aums_query = f"""
-    SELECT
-        b.eett, b.site, b.device, b.asset_type, b.parameter,
-        PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY a.value)
-            OVER (PARTITION BY b.eett, b.site, b.device, b.asset_type, b.parameter) AS value
-    FROM
-        aums.archive_data a
-    JOIN
-        aums.archive_metadata b
-    ON
-        a.parameter_id = b.parameter_id
-        AND a.par_dt = b.par_dt
-    WHERE
-        b.parameter IN (
-            'Ρεύμα ανορθωτή', 'Συνολικό ρεύμα ανορθωτών', 'Ένταση ρεύματος φορτίου', 'Ένταση εξόδου ανορθωτών',
-            'Τάση συστήματος', 'Τάση μονάδας διανομής DC', 'Τάση μπαταρίας', 'Τάση bus', 'Θερμοκρασία συσσωρευτή',
-            'Αισθητήριο θερμοκρασίας περιβάλλοντος Huawei', 'Αισθητήριο υγρασίας περιβάλλοντος Huawei',
-            'Θερμοκρασία μπαταρίας', 'Θερμοκρασία περιβάλλοντος', 'Θερμοκρασία ανορθωτή'
-        )
-        AND b.par_dt = 'XXXXXXX'
---        AND MOD(HASH(b.parameter_id), {min(25, mp.cpu_count())}) = 
-"""
-
-weather_query = f"""
     SELECT 
-        b.loc_id, b.weatherid, avg(a.main_temp) as main_temp, 
-        avg(a.main_humidity) as main_humidity, avg(a.wind_speed) as wind_speed
+        period_start_time, siteid, consumed_energy_kwh, gsm_lte_consumed_energy_kwh, nr_consumed_energy_kwh,
+                  gsm_lte_bb_consumed_energy_kwh, nr_bb_consumed_energy_kwh,
+                  gsm_lte_ru_consumed_energy_kwh, nr_ru_consumed_energy_kwh,
+                  gsm_lte_bb_00_08_consumed_energy_kwh, nr_bb_00_08_consumed_energy_kwh,
+                  gsm_lte_ru_00_08_consumed_energy_kwh, nr_ru_00_08_consumed_energy_kwh,
+                  nr_ru_08_16_consumed_energy_kwh, nr_bb_16_00_consumed_energy_kwh,
+                  gsm_lte_bb_08_16_consumed_energy_kwh, nr_bb_08_16_consumed_energy_kwh,
+                  gsm_lte_ru_08_16_consumed_energy_kwh, gsm_lte_bb_16_00_consumed_energy_kwh ,
+                  gsm_lte_ru_16_00_consumed_energy_kwh, nr_ru_16_00_consumed_energy_kwh, par_dt
     FROM
-        open_weather_map.openweathermap_final a,
-        open_weather_map.nearest_station_fixed b
-    WHERE a.par_dt='XXXXXXX'
-        AND a.id=b.weatherid
-        AND a.weather_type = 'current'
-    GROUP BY b.loc_id, b.weatherid
---    AND MOD(HASH(b.weatherid), {min(25, mp.cpu_count())}) = 
+        energy_efficiency.mobile_consumption_day
+--        WHERE MOD(HASH(period_start_time, siteid, consumed_energy_kwh, gsm_lte_consumed_energy_kwh, mobile_consumption_day.nr_consumed_energy_kwh, gsm_lte_bb_consumed_energy_kwh, nr_bb_consumed_energy_kwh, gsm_lte_ru_consumed_energy_kwh), {min(25, mp.cpu_count())}) = WORKER
 """
 
-dslam_query = f"""
-    SELECT
-        dslam_id as dslam_code, outbound_median_mbps as up_traffic, inbound_median_mbps as down_traffic
-     FROM 
-         energy_efficiency.dslam_traffic where par_dt = 'XXXXXXX'
+diff_dt_query = """
+    SELECT 
+        b.start_date, b.end_date, DATEDIFF('day', b.start_date, b.end_date) AS diff_date
+    FROM (
+         SELECT (a.min_period_start_time - INTERVAL '24 MONTHS' + INTERVAL '1 DAY') AS start_date,
+                 a.max_period_start_time AS end_date
+                 FROM (
+              SELECT MIN(period_start_time) AS min_period_start_time,
+                     MAX(period_start_time) AS max_period_start_time
+              FROM energy_efficiency.mobile_consumption_day
+         WHERE par_dt >='20230101') a) b
+"""
+
+weather_query = """
+    SELECT 
+        weather.loc_id, weather.weatherid, weather.main_temp,  weather.main_humidity, 
+        weather.wind_speed, weather.par_dt  
+    FROM ( 
+          SELECT 
+            cast(c.loc_id as int) AS loc_id, cast(MAX(c.weatherid) AS int) AS weatherid, 
+            MAX(main_temp) AS main_temp, MAX(main_humidity) AS main_humidity, MAX(wind_speed) AS wind_speed, c.par_dt  
+          FROM (
+                SELECT
+                    a.par_dt,b.loc_id, b.weatherid, ROUND(AVG(a.main_temp), 2) AS main_temp, 
+                    ROUND(AVG(a.main_humidity), 2) AS main_humidity, ROUND(AVG(a.wind_speed), 2) AS wind_speed
+                FROM  
+                    open_weather_map.openweathermap_final a, 
+                    open_weather_map.nearest_station_mobile b 
+                WHERE a.id=b.weatherid AND a.weather_type = 'current' AND par_dt >='20230101'
+                GROUP BY a.par_dt,b.loc_id, b.weatherid ) c
+          GROUP BY c.loc_id, c.par_dt )  weather
+"""
+
+mobile_tech_query = f"""
+    SELECT * 
+    FROM (
+          SELECT 
+              par_dt as data_par_dt,coalesce(siteid,  0) as data_siteid, 
+              coalesce(ul_traffic_2g, 0) as ul_traffic_2g, coalesce(dl_traffic_2g, 0) as dl_traffic_2g, 
+              coalesce(ul_traffic_4g, 0) as ul_traffic_4g , coalesce(dl_traffic_4g, 0) as dl_traffic_4g, 
+              coalesce(ul_traffic_5g, 0) as ul_traffic_5g , coalesce(dl_traffic_5g, 0) as  dl_traffic_5g
+          FROM energy_efficiency.mobile_technology_data
+--          WHERE MOD(HASH(par_dt, siteid, ul_traffic_2g,dl_traffic_2g,ul_traffic_4g,dl_traffic_4g,ul_traffic_5g,dl_traffic_5g), {min(25, mp.cpu_count())}) = WORKER
+          ) m
+"""
+
+coords_query = """SELECT siteid, longitude, latitude FROM energy_efficiency.mobile_coord"""
+
+bills_query = f"""
+    SELECT 
+        siteid,onomasia,paroxi,paroxos,new_bill_code,mv_lv,bill_type,last_date,previous_date,daily_consumption
+    FROM energy_efficiency.plpl2
+    WHERE category = 'Cosmote BTS' AND (bill_type='Εκκαθαριστικός' or bill_type='Τελικός')
+--    AND MOD(HASH(paroxi), {min(25, mp.cpu_count())}) = WORKER
+"""
+
+mltm_query = "SELECT * FROM energy_efficiency.mltm_bts"
+
+features_query = f"""
+    SELECT 
+        siteid, par_dt, feature_2G_BCCH, feature_2G_BCCH_00_08, feature_2G_BCCH_08_16, 
+        feature_2G_BCCH_16_00, feature_2G_MicroTXSleep, feature_2G_MicroTXSleep_00_08, 
+        feature_2G_MicroTXSleep_08_16, feature_2G_MicroTXSleep_16_00, feature_4G_MicroTXSleep, 
+        feature_4G_MicroTXSleep_00_08, feature_4G_MicroTXSleep_08_16, feature_4G_MicroTXSleep_16_00, 
+        feature_4G_CellSleepMode, feature_4G_CellSleepMode_00_08, feature_4G_CellSleepMode_08_16, 
+        feature_4G_CellSleepMode_16_00, feature_2G, feature_2G_00_08, feature_2G_08_16, 
+        feature_2G_16_00, feature_4G, feature_4G_00_08, feature_4G_08_16, feature_4G_16_00, feature_4G_2G
+    FROM energy_efficiency.features_per_site_bts
+    WHERE MOD(HASH(siteid), {min(25, mp.cpu_count())}) = WORKER
 """

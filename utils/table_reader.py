@@ -8,7 +8,8 @@ def _fetch_chunk(
 ) -> pd.DataFrame:
     """Fetch a single chunk from Vertica and return it as a DataFrame."""
     # NOTICE: using the str.format() function breaks it
-    query += f" {bucket_id}"
+    query = re.sub(pattern="WORKER", repl=str(bucket_id), string=query) 
+    
     with vertica_python.connect(**conn_info) as conn:
         with conn.cursor() as cur:
             cur.execute(query)
@@ -17,7 +18,7 @@ def _fetch_chunk(
 
 def read_vertica_table_with_multiprocessing(
     conn_info: dict,
-    pardt: int,
+    pardt: str = "",
     query: str = "",
     num_workers: int = min(25, mp.cpu_count()),
     logger: logging.Logger = None
@@ -29,7 +30,6 @@ def read_vertica_table_with_multiprocessing(
         logger.warning("Invalid number of workers passed. Reverting to permissible range.")
         num_workers=min(25, mp.cpu_count())
     
-    query = re.sub(pattern="\d{2}", repl=f"{num_workers}", string=query)
     query = re.sub(pattern="--", repl="", string=query)
     query = re.sub(pattern="XXXXXXX", repl=pardt, string=query)
     logger.info(query)
